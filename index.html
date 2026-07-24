@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hamster Jump : Soda Mentos Edition</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #1e1b4b;
+      color: white;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      user-select: none;
+    }
+
+    h1 {
+      margin: 5px 0;
+      color: #facc15;
+      font-size: 26px;
+      text-shadow: 2px 2px 0px #000;
+    }
+
+    .game-container {
+      position: relative;
+    }
+
+    canvas {
+      border: 4px solid #f43f5e;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+      background: linear-gradient(to bottom, #38bdf8, #818cf8);
+      border-radius: 12px;
+      display: block;
+    }
+
+    /* UI Overlay */
+    .hud {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      right: 15px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .score-badge {
+      background: rgba(0, 0, 0, 0.6);
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 18px;
+      font-weight: bold;
+      color: #fff;
+      border: 2px solid #facc15;
+    }
+
+    /* Jetpack Button */
+    .jetpack-btn {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      background: linear-gradient(135deg, #ef4444, #dc2626);
+      border: 3px solid #ffffff;
+      color: white;
+      font-weight: 900;
+      padding: 12px 20px;
+      border-radius: 50px;
+      cursor: pointer;
+      font-size: 16px;
+      box-shadow: 0 5px 15px rgba(239, 68, 68, 0.5);
+      transition: transform 0.1s, background 0.2s;
+    }
+
+    .jetpack-btn:active {
+      transform: scale(0.92);
+    }
+
+    .jetpack-btn.disabled {
+      background: #64748b;
+      border-color: #94a3b8;
+      cursor: not-allowed;
+      box-shadow: none;
+      opacity: 0.7;
+    }
+
+    .credits-bar {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #facc15;
+      font-weight: bold;
+    }
+
+    .controls-hint {
+      margin-top: 5px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>🐹 HAMSTER SODA JUMP 🥤</h1>
+  
+  <div class="game-container">
+    <canvas id="gameCanvas" width="420" height="600"></canvas>
+    
+    <div class="hud">
+      <div class="score-badge" id="scoreText">SCORE: 0m</div>
+    </div>
+
+    <button id="jetpackBtn" class="jetpack-btn">🥤 SODA MENTOS (2/2)</button>
+  </div>
+
+  <div class="credits-bar">Jeu réalisé par Adam Demarez !</div>
+  <div class="controls-hint">Contrôles : <kbd>Q</kbd> / <kbd>D</kbd> (ou Flèches) pour bouger | <kbd>ESPACE</kbd> pour le Jetpack</div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const jetpackBtn = document.getElementById('jetpackBtn');
+    const scoreText = document.getElementById('scoreText');
+
+    let gameState = 'PLAYING'; // PLAYING, GAMEOVER
+    let score = 0;
+    let cameraY = 0;
+
+    const keys = {};
+    const particles = [];
+    const platforms = [];
+
+    // Clavier AZERTY / Flèches
+    window.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      keys[k] = true;
+      keys[e.code] = true;
+
+      if (e.code === 'Space') {
+        useJetpack();
+      }
+
+      if (gameState === 'GAMEOVER' && (e.code === 'Space' || e.code === 'Enter')) {
+        resetGame();
+      }
+    });
+
+    window.addEventListener('keyup', e => {
+      const k = e.key.toLowerCase();
+      keys[k] = false;
+      keys[e.code] = false;
+    });
+
+    jetpackBtn.addEventListener('click', () => {
+      useJetpack();
+    });
+
+    // --- LE HAMSTER ---
+    const hamster = {
+      x: 200,
+      y: 400,
+      radius: 18,
+      vx: 0,
+      vy: 0,
+      rotation: 0,
+      isGrounded: false,
+      jetpackCharges: 2,
+      jetpackActiveTimer: 0,
+
+      reset() {
+        this.x = 210;
+        this.y = 400;
+        this.vx = 0;
+        this.vy = -10;
+        this.rotation = 0;
+        this.jetpackCharges = 2;
+        this.jetpackActiveTimer = 0;
+        updateJetpackUI();
+      },
+
+      update() {
+        // Déplacement Horizontal (AZERTY Q/D ou Flèches)
+        if (keys['q'] || keys['ArrowLeft']) this.vx = -6;
+        else if (keys['d'] || keys['ArrowRight']) this.vx = 6;
+        else this.vx *= 0.82;
+
+        // Effet Jetpack Soda Mentos
+        if (this.jetpackActiveTimer > 0) {
+          this.vy = -14; // Puissante poussée continue vers le haut
+          this.jetpackActiveTimer--;
+
+          // Créer plein de bulles d'écume de soda
+          for (let i = 0; i < 4; i++) {
+            particles.push(new BubbleParticle(
+              this.x + (Math.random() - 0.5) * 20,
+              this.y + this.radius,
+              (Math.random() - 0.5) * 4,
+              Math.random() * 6 + 4
+            ));
+          }
+        } else {
+          // Gravité normale
+          this.vy += 0.45;
+        }
+
+        this.x += this.vx;
+        this.y += this.vy;
+
+        // Wrap around écran (Si on sort à gauche, on réapparaît à droite)
+        if (this.x < -this.radius) this.x = canvas.width + this.radius;
+        if (this.x > canvas.width + this.radius) this.x = -this.radius;
+
+        // Rotation de la boule en l'air
+        if (!this.isGrounded) {
+          this.rotation += this.vx * 0.08 + (this.vy < 0 ? -0.1 : 0.1);
+        } else {
+          this.rotation = 0;
+        }
+      },
+
+      draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y - cameraY);
+
+        // SI EN VOL / SAUT -> MODE BOULE DE HAMSTER !
+        if (!this.isGrounded || this.jetpackActiveTimer > 0) {
+          ctx.rotate(this.rotation);
+
+          // Boule transparente extérieure
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, this.radius + 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Hamster roulé en boule à l'intérieur
+          ctx.fillStyle = '#d97706'; // Marron orange
+          ctx.beginPath();
+          ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Ventre blanc
+          ctx.fillStyle = '#fef3c7';
+          ctx.beginPath();
+          ctx.arc(0, 2, this.radius * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Yeux fermés trop mignons en boule
+          ctx.strokeStyle = '#000';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(-6, -3, 3, 0, Math.PI, true);
+          ctx.arc(6, -3, 3, 0, Math.PI, true);
+          ctx.stroke();
+
+        } else {
+          // MODE NORMAL SUR PLATEFORME
+          // Corps
+          ctx.fillStyle = '#d97706';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, this.radius + 2, this.radius, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Ventre
+          ctx.fillStyle = '#fef3c7';
+          ctx.beginPath();
+          ctx.ellipse(0, 4, this.radius * 0.7, this.radius * 0.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Oreilles
+          ctx.fillStyle = '#f43f5e';
+          ctx.beginPath();
+          ctx.arc(-12, -14, 5, 0, Math.PI * 2);
+          ctx.arc(12, -14, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Joues roses gonflées
+          ctx.fillStyle = '#fda4af';
+          ctx.beginPath();
+          ctx.arc(-10, 2, 5, 0, Math.PI * 2);
+          ctx.arc(10, 2, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Yeux
+          ctx.fillStyle = '#000';
+          ctx.beginPath();
+          ctx.arc(-6, -4, 3, 0, Math.PI * 2);
+          ctx.arc(6, -4, 3, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Nez
+          ctx.fillStyle = '#f43f5e';
+          ctx.beginPath();
+          ctx.arc(0, -1, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+    };
+
+    // --- BULLES DE SODA MENTOS ---
+    class BubbleParticle {
+      constructor(x, y, vx, vy) {
+        this.x = x;
+        this.y = y;
+        this.vx = vx;
+        this.vy = vy;
+        this.radius = Math.random() * 8 + 4;
+        this.alpha = 1;
+        this.color = Math.random() < 0.5 ? '#ffffff' : '#f43f5e'; // Écume blanche & Soda rose
+      }
+
+      update() {
+        this.x += this.vx;
+        this.y += this.vy;
+        this.alpha -= 0.025;
+      }
+
+      draw() {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, this.alpha);
+        ctx.fillStyle = this.color;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y - cameraY, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // --- PLATEFORMES (Génération Minecraft style) ---
+    class Platform {
+      constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.w = 70;
+        this.h = 15;
+      }
+
+      draw() {
+        ctx.save();
+        // Bloc d'herbe style terre & vert
+        ctx.fillStyle = '#84cc16'; // Herbe
+        ctx.fillRect(this.x, this.y - cameraY, this.w, 6);
+
+        ctx.fillStyle = '#78350f'; // Terre
+        ctx.fillRect(this.x, this.y - cameraY + 6, this.w, this.h - 6);
+
+        ctx.restore();
+      }
+    }
+
+    function useJetpack() {
+      if (gameState === 'PLAYING' && hamster.jetpackCharges > 0 && hamster.jetpackActiveTimer <= 0) {
+        hamster.jetpackCharges--;
+        hamster.jetpackActiveTimer = 55; // Durée de l'envol
+        updateJetpackUI();
+      }
+    }
+
+    function updateJetpackUI() {
+      if (hamster.jetpackCharges > 0) {
+        jetpackBtn.classList.remove('disabled');
+        jetpackBtn.innerHTML = `🥤 SODA MENTOS (${hamster.jetpackCharges}/2)`;
+      } else {
+        jetpackBtn.classList.add('disabled');
+        jetpackBtn.innerHTML = `🥤 EPUSÉ (0/2)`;
+      }
+    }
+
+    function generateInitialPlatforms() {
+      platforms.length = 0;
+      // Plateforme de départ sous le hamster
+      platforms.push(new Platform(175, 480));
+
+      // Génération verticale initiale
+      let curY = 400;
+      while (curY > -1000) {
+        curY -= Math.random() * 50 + 40;
+        const x = Math.random() * (canvas.width - 80);
+        platforms.push(new Platform(x, curY));
+      }
+    }
+
+    function updateLevelGeneration() {
+      // Trouver la plateforme la plus haute
+      let highestY = Math.min(...platforms.map(p => p.y));
+
+      // Générer de nouvelles plateformes au-dessus au fur et à mesure
+      while (highestY > cameraY - 600) {
+        highestY -= Math.random() * 55 + 40;
+        const x = Math.random() * (canvas.width - 80);
+        platforms.push(new Platform(x, highestY));
+      }
+
+      // Nettoyer les plateformes très loin en bas pour optimiser
+      for (let i = platforms.length - 1; i >= 0; i--) {
+        if (platforms[i].y > cameraY + canvas.height + 100) {
+          platforms.splice(i, 1);
+        }
+      }
+    }
+
+    function resetGame() {
+      score = 0;
+      cameraY = 0;
+      particles.length = 0;
+      hamster.reset();
+      generateInitialPlatforms();
+      gameState = 'PLAYING';
+    }
+
+    // --- BOUCLE PRINCIPALE ---
+    function gameLoop() {
+      if (gameState === 'PLAYING') {
+        hamster.update();
+
+        // Caméra qui suit le hamster quand il monte
+        if (hamster.y - cameraY < canvas.height * 0.4) {
+          cameraY = hamster.y - canvas.height * 0.4;
+        }
+
+        // Score basé sur la hauteur maximale atteinte
+        const currentScore = Math.floor(-cameraY / 10);
+        if (currentScore > score) score = currentScore;
+        scoreText.innerText = `SCORE: ${score}m`;
+
+        // Collision Plateformes (Seulement quand le hamster tombe !)
+        hamster.isGrounded = false;
+        if (hamster.vy > 0) {
+          platforms.forEach(p => {
+            if (
+              hamster.x + hamster.radius > p.x &&
+              hamster.x - hamster.radius < p.x + p.w &&
+              hamster.y + hamster.radius >= p.y &&
+              hamster.y + hamster.radius <= p.y + p.h + hamster.vy
+            ) {
+              hamster.vy = -12; // Rebond automatique !
+              hamster.isGrounded = true;
+            }
+          });
+        }
+
+        // Mort : Chute en bas de l'écran
+        if (hamster.y - cameraY > canvas.height + 50) {
+          gameState = 'GAMEOVER';
+        }
+
+        updateLevelGeneration();
+
+        // Mettre à jour les bulles
+        for (let i = particles.length - 1; i >= 0; i--) {
+          particles[i].update();
+          if (particles[i].alpha <= 0) particles.splice(i, 1);
+        }
+      }
+
+      // --- DESSIN ---
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Dessiner les bulles
+      particles.forEach(p => p.draw());
+
+      // Dessiner les plateformes
+      platforms.forEach(p => p.draw());
+
+      // Dessiner le hamster
+      hamster.draw();
+
+      if (gameState === 'GAMEOVER') {
+        drawGameOver();
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    function drawGameOver() {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f43f5e';
+      ctx.font = '900 36px Arial';
+      ctx.fillText('GAME OVER !', canvas.width / 2, canvas.height / 2 - 40);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 22px Arial';
+      ctx.fillText(`Hauteur atteinte : ${score}m`, canvas.width / 2, canvas.height / 2 + 10);
+
+      ctx.fillStyle = '#facc15';
+      ctx.font = '16px Arial';
+      ctx.fillText('Appuie sur ESPACE pour rejouer', canvas.width / 2, canvas.height / 2 + 60);
+    }
+
+    // Démarrage du jeu
+    resetGame();
+    requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
